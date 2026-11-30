@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.ipynb_checkpoints/
+
+# Training artifacts and cluster logs
+results/checkpoints/
+results/*.npz
+slurm-*.out
+slurm-*.err
+*.log
