@@ -4,7 +4,7 @@ from pathlib import Path
 import glob
 import numpy as np
 import pandas as pd
-import xarray as xr
+from netCDF4 import Dataset, num2date
 
 RAW_DIR = Path("data/raw")
 PROCESSED_DIR = Path("data/processed")
@@ -12,26 +12,45 @@ TARGET_LAT = -5.75
 TARGET_LON = -34.75
 
 
+def _extract_series(var, lat_idx: int, lon_idx: int) -> np.ndarray:
+    """Extract 1D time series from a NetCDF variable (handles optional depth dim)."""
+    if var.ndim == 4:
+        arr = var[:, 0, lat_idx, lon_idx]
+    elif var.ndim == 3:
+        arr = var[:, lat_idx, lon_idx]
+    else:
+        raise ValueError(f"Unexpected variable dimensions: {var.shape}")
+    if np.ma.isMaskedArray(arr):
+        arr = arr.filled(np.nan)
+    return np.asarray(arr, dtype=np.float64)
+
+
 def load_copernicus(nc_path: Path) -> pd.DataFrame:
     """Load Copernicus NetCDF surface currents and select grid point nearest target."""
-    ds = xr.open_dataset(nc_path)
-    print(f"[Copernicus] Loaded: {nc_path.name}")
-    print(f"[Copernicus] Grid latitudes: {ds.latitude.values}")
-    print(f"[Copernicus] Grid longitudes: {ds.longitude.values}")
+    with Dataset(nc_path, "r") as ds:
+        print(f"[Copernicus] Loaded: {nc_path.name}")
+        lats = np.asarray(ds.variables["latitude"][:], dtype=np.float64)
+        lons = np.asarray(ds.variables["longitude"][:], dtype=np.float64)
+        print(f"[Copernicus] Grid latitudes: {lats}")
+        print(f"[Copernicus] Grid longitudes: {lons}")
 
-    # Select nearest grid cell to target coordinate
-    point = ds.sel(latitude=TARGET_LAT, longitude=TARGET_LON, method="nearest")
-    sel_lat = float(point.latitude.values)
-    sel_lon = float(point.longitude.values)
-    print(f"[Copernicus] Selected point: lat={sel_lat:.4f}, lon={sel_lon:.4f}")
+        lat_idx = int(np.argmin(np.abs(lats - TARGET_LAT)))
+        lon_idx = int(np.argmin(np.abs(lons - TARGET_LON)))
+        print(f"[Copernicus] Selected point: lat={lats[lat_idx]:.4f}, lon={lons[lon_idx]:.4f}")
 
-    # Drop depth dimension if present (surface layer)
-    if "depth" in point.dims:
-        point = point.isel(depth=0)
+        time_var = ds.variables["time"]
+        cftime_vals = num2date(
+            time_var[:],
+            units=time_var.units,
+            calendar=getattr(time_var, "calendar", "standard"),
+        )
+        timestamps = pd.to_datetime([t.strftime("%Y-%m-%d %H:%M:%S") for t in cftime_vals])
 
-    df = point[["utotal", "vtotal"]].to_dataframe().reset_index()
-    df["time"] = pd.to_datetime(df["time"], utc=True).dt.tz_localize(None)
-    df = df[["time", "utotal", "vtotal"]].sort_values("time").drop_duplicates("time")
+        utotal = _extract_series(ds.variables["utotal"], lat_idx, lon_idx)
+        vtotal = _extract_series(ds.variables["vtotal"], lat_idx, lon_idx)
+
+    df = pd.DataFrame({"time": timestamps, "utotal": utotal, "vtotal": vtotal})
+    df = df.sort_values("time").drop_duplicates("time")
 
     nan_counts = df[["utotal", "vtotal"]].isna().sum().to_dict()
     print(f"[Copernicus] Rows={len(df)} | Range: {df['time'].min()} -> {df['time'].max()} | NaNs={nan_counts}")

@@ -13,8 +13,8 @@ set -e
 source /etc/profile.d/conda.sh
 conda activate gpu
 
-# Ensure xarray & netCDF4 are available without upgrading NumPy to 2.x
-python -c "import xarray, netCDF4" 2>/dev/null || pip install --user -q "numpy<2" xarray netCDF4
+# Ensure netCDF4 & cftime are available without touching conda's numpy/pandas/sklearn
+python -c "import netCDF4, cftime" 2>/dev/null || pip install --user --no-deps -q netCDF4 cftime
 
 echo "=== GPU Check ==="
 python -c "import torch; print('CUDA:', torch.cuda.is_available(), torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU')"
